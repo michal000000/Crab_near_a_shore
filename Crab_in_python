@@ -1,0 +1,914 @@
+import sys
+if 'google.colab' in sys.modules:
+    !pip --quiet install open-atmos-jupyter-utils
+    from open_atmos_jupyter_utils import pip_install_on_colab
+    pip_install_on_colab('PyMPDATA')
+
+import numpy as np
+from matplotlib import pyplot
+from open_atmos_jupyter_utils import show_plot, show_anim
+from PyMPDATA import ScalarField, Solver, Stepper, VectorField, Options, boundary_conditions
+
+
+
+
+GRAVITY = 9.81
+
+DOMAIN_LENGTH_Y = 800.0
+DEEP_EDGE_DEPTH = 10.0
+SHALLOW_EDGE_DEPTH = 1.5
+BATHYMETRY_SLOPE_Y = (DEEP_EDGE_DEPTH - SHALLOW_EDGE_DEPTH) / DOMAIN_LENGTH_Y
+
+DEFORMATION_AMPLITUDE = 0.6
+DEFORMATION_SIGMA = 70.0
+DEFORMATION_INITIAL_X = 200.0
+DEFORMATION_Y = 240.0
+DEFORMATION_VELOCITY_X = 10.0
+
+SPINUP_MARGIN_TIME = 35.0
+SHORE_OBSERVATION_TIME = 60.0
+
+BACKGROUND_WAVE_AMPLITUDE = 0.08
+BACKGROUND_WAVE_PERIOD = 35.0
+
+RANDOM_SEED = 42
+MIN_BOUNDARY_PERTURBATIONS = 4
+MAX_BOUNDARY_PERTURBATIONS = 10
+PERTURBATION_AMPLITUDE_RANGE = (0.02, 0.05)
+PERTURBATION_PERIOD_RANGE = (25.0, 50.0)
+PERTURBATION_GAUSSIAN_WIDTH = 55.0
+
+INITIAL_GRID_SIZE = 16
+CONVERGENCE_RELATIVE_THRESHOLD = 0.1
+MAX_CONVERGENCE_ITERATIONS = 20
+TARGET_WAVE_CFL = 0.45
+CFL_CHECK_FREQUENCY = 10
+USE_FINEST_GRID_FOR_ANIMATION = True
+FIXED_ANIMATION_GRID_SIZE = 80
+ANIMATION_FRAME_COUNT = 40
+
+
+def linear_wave_travel_time(
+    *,
+    y_start: float,
+    y_end: float,
+    deep_depth: float,
+    slope_y: float,
+    gravity: float,
+):
+    depth_start = deep_depth - slope_y * y_start
+    depth_end = deep_depth - slope_y * y_end
+    return float(
+        (2.0 * abs(y_end - y_start))
+        / (np.sqrt(gravity) * (np.sqrt(depth_start) + np.sqrt(depth_end)))
+    )
+
+
+DEEP_TO_SHORE_TRAVEL_TIME = linear_wave_travel_time(
+    y_start=0.0,
+    y_end=DOMAIN_LENGTH_Y,
+    deep_depth=DEEP_EDGE_DEPTH,
+    slope_y=BATHYMETRY_SLOPE_Y,
+    gravity=GRAVITY,
+)
+DEFORMATION_TO_SHORE_TRAVEL_TIME = linear_wave_travel_time(
+    y_start=DEFORMATION_Y,
+    y_end=DOMAIN_LENGTH_Y,
+    deep_depth=DEEP_EDGE_DEPTH,
+    slope_y=BATHYMETRY_SLOPE_Y,
+    gravity=GRAVITY,
+)
+
+SPINUP_TIME = DEEP_TO_SHORE_TRAVEL_TIME + SPINUP_MARGIN_TIME
+SIMULATION_TIME = DEFORMATION_TO_SHORE_TRAVEL_TIME + SHORE_OBSERVATION_TIME
+DOMAIN_LENGTH_X = 2.0 * DEFORMATION_INITIAL_X + DEFORMATION_VELOCITY_X * SIMULATION_TIME
+
+COARSEST_DX = DOMAIN_LENGTH_X / INITIAL_GRID_SIZE
+COARSEST_DY = DOMAIN_LENGTH_Y / INITIAL_GRID_SIZE
+MAX_LINEAR_WAVE_SPEED = float(np.sqrt(GRAVITY * DEEP_EDGE_DEPTH))
+MAX_BASE_DT = TARGET_WAVE_CFL * min(COARSEST_DX, COARSEST_DY) / MAX_LINEAR_WAVE_SPEED
+BASE_TIME_STEPS = max(1, int(np.ceil(SIMULATION_TIME / MAX_BASE_DT)))
+
+
+
+
+
+def generate_boundary_perturbations(
+    *,
+    seed: int,
+    domain_length_x: float,
+    min_count: int,
+    max_count: int,
+    amplitude_range: tuple,
+    period_range: tuple,
+    gaussian_width: float,
+):
+    rng = np.random.default_rng(seed)
+    count = int(rng.integers(min_count, max_count + 1))
+    centers_x = rng.uniform(0.0, domain_length_x, size=count)
+    amplitudes = rng.uniform(amplitude_range[0], amplitude_range[1], size=count)
+    periods = rng.uniform(period_range[0], period_range[1], size=count)
+    return [
+        (float(center_x), float(amplitude), float(period), float(gaussian_width))
+        for center_x, amplitude, period in zip(centers_x, amplitudes, periods)
+    ]
+
+
+def periodic_distance(coord, center, period_length):
+    return (coord - center + 0.5 * period_length) % period_length - 0.5 * period_length
+
+
+def make_bathymetry_function(
+    *,
+    x_coords: np.ndarray,
+    y_coords: np.ndarray,
+    y_grid: np.ndarray,
+    deep_depth: float,
+    slope_y: float,
+    domain_length_x: float,
+    amplitude: float,
+    sigma: float,
+    initial_x: float,
+    center_y: float,
+    velocity_x: float,
+    motion_start_time: float = 0.0,
+):
+    base_bathymetry = deep_depth - slope_y * y_grid
+    gaussian_y = np.exp(-0.5 * ((y_coords - center_y) / sigma) ** 2)
+    bathymetry_buffer = np.empty_like(base_bathymetry)
+
+    def bathymetry_at_time(time_seconds: float):
+        if amplitude == 0.0:
+            return base_bathymetry
+        elapsed_motion_time = max(0.0, time_seconds - motion_start_time)
+        current_x = initial_x + velocity_x * elapsed_motion_time
+        dx_periodic = periodic_distance(x_coords, current_x, domain_length_x)
+        gaussian_x = np.exp(-0.5 * (dx_periodic / sigma) ** 2)
+        np.multiply(gaussian_x[:, None], gaussian_y[None, :], out=bathymetry_buffer)
+        np.multiply(bathymetry_buffer, -amplitude, out=bathymetry_buffer)
+        np.add(bathymetry_buffer, base_bathymetry, out=bathymetry_buffer)
+        return bathymetry_buffer
+
+    return bathymetry_at_time
+
+
+def make_boundary_elevation_function(
+    *,
+    x_coords: np.ndarray,
+    domain_length_x: float,
+    background_amplitude: float,
+    background_period: float,
+    perturbations: list,
+):
+    spatial_profiles = [
+        np.exp(-0.5 * (periodic_distance(x_coords, center_x, domain_length_x) / width) ** 2)
+        for center_x, _, _, width in perturbations
+    ]
+
+    def elevation_at_time(time_seconds: float):
+        elevation = np.full_like(
+            x_coords,
+            background_amplitude * np.sin(2.0 * np.pi * time_seconds / background_period),
+        )
+        for (_, amplitude, period, _), profile in zip(perturbations, spatial_profiles):
+            elevation += amplitude * np.sin(2.0 * np.pi * time_seconds / period) * profile
+        return elevation
+
+    return elevation_at_time
+
+
+def integrate_trapezoid_uniform(values: np.ndarray, step: float, axis: int = 0):
+    first = np.take(values, 0, axis=axis)
+    last = np.take(values, -1, axis=axis)
+    interior = np.take(values, np.arange(1, values.shape[axis] - 1), axis=axis)
+    return step * (0.5 * first + np.sum(interior, axis=axis) + 0.5 * last)
+
+
+
+
+class ShallowWaterEquationsIntegratorWithBathymetry:
+    def __init__(
+        self,
+        *,
+        h_initial: np.ndarray,
+        bathymetry_fn,
+        uh_initial: np.ndarray = None,
+        vh_initial: np.ndarray = None,
+        boundary_elevation_fn=None,
+        options: Options = None,
+        stepper: Stepper = None,
+    ):
+        assert np.all(h_initial > 0.0)
+        options = options or Options(nonoscillatory=True, infinite_gauge=True)
+        self.bathymetry_fn = bathymetry_fn
+        self.boundary_elevation_fn = boundary_elevation_fn
+        X, Y, grid = 0, 1, h_initial.shape
+        if stepper is None:
+            stepper = Stepper(options=options, n_dims=len(grid), n_threads=1)
+        scalar_kwargs = {
+            'boundary_conditions': [
+                boundary_conditions.Periodic(),
+                boundary_conditions.Extrapolated(),
+            ],
+            'halo': options.n_halo,
+        }
+        wall_kwargs = {
+            'boundary_conditions': [
+                boundary_conditions.Periodic(),
+                boundary_conditions.Constant(0),
+            ],
+            'halo': options.n_halo,
+        }
+        initial_uh_field = np.zeros(grid) if uh_initial is None else uh_initial.copy()
+        initial_vh_field = np.zeros(grid) if vh_initial is None else vh_initial.copy()
+        advectees = {
+            'h': ScalarField(h_initial.copy(), **scalar_kwargs),
+            'uh': ScalarField(initial_uh_field, **wall_kwargs),
+            'vh': ScalarField(initial_vh_field, **wall_kwargs),
+        }
+        self.advector = VectorField(
+            (
+                np.zeros((grid[X] + 1, grid[Y])),
+                np.zeros((grid[X], grid[Y] + 1)),
+            ),
+            **wall_kwargs,
+        )
+        self.solvers = {k: Solver(stepper, v, self.advector) for k, v in advectees.items()}
+        self._mask = np.empty(grid, dtype=bool)
+        self._velocity = np.empty(grid, dtype=float)
+        self._surface_elevation = np.empty(grid, dtype=float)
+        self._gradient = np.empty(grid, dtype=float)
+        self._wave_speed = np.empty(grid, dtype=float)
+        self._abs_velocity = np.empty(grid, dtype=float)
+
+    def __getitem__(self, key):
+        return self.solvers[key].advectee.get()
+
+    def _compute_surface_gradient(self, *, axis: int):
+        elevation = self._surface_elevation
+        gradient = self._gradient
+        if axis == 0:
+            np.subtract(elevation[2:, :], elevation[:-2, :], out=gradient[1:-1, :])
+            np.subtract(elevation[1, :], elevation[-1, :], out=gradient[0, :])
+            np.subtract(elevation[0, :], elevation[-2, :], out=gradient[-1, :])
+            gradient *= 0.5
+        else:
+            np.subtract(elevation[:, 2:], elevation[:, :-2], out=gradient[:, 1:-1])
+            gradient[:, 1:-1] *= 0.5
+            np.subtract(elevation[:, 1], elevation[:, 0], out=gradient[:, 0])
+            np.subtract(elevation[:, -1], elevation[:, -2], out=gradient[:, -1])
+
+    def _apply_half_rhs(
+        self,
+        *,
+        key: str,
+        axis: int,
+        current_bathymetry: np.ndarray,
+        g_times_dt_over_dxy: float,
+    ):
+        np.subtract(self['h'], current_bathymetry, out=self._surface_elevation)
+        self._compute_surface_gradient(axis=axis)
+        self._gradient *= self['h']
+        self._gradient *= 0.5 * g_times_dt_over_dxy
+        self[key][:] -= self._gradient
+
+    def _update_courant_numbers(
+        self,
+        *,
+        axis: int,
+        key: str,
+        dt_over_dxy: tuple,
+    ):
+        self._velocity.fill(0.0)
+        np.divide(self[key], self['h'], where=self._mask, out=self._velocity)
+        courant_component = self.advector.get_component(axis)
+        if axis == 0:
+            np.add(self._velocity[:-1, :], self._velocity[1:, :], out=courant_component[1:-1, :])
+            np.add(self._velocity[-1, :], self._velocity[0, :], out=courant_component[0, :])
+            courant_component[-1, :] = courant_component[0, :]
+            courant_component *= 0.5 * dt_over_dxy[0]
+        else:
+            np.add(self._velocity[:, :-1], self._velocity[:, 1:], out=courant_component[:, 1:-1])
+            courant_component[:, 1:-1] *= 0.5 * dt_over_dxy[1]
+            courant_component[:, 0] = 0.0
+            courant_component[:, -1] = 0.0
+        max_abs_courant = max(
+            abs(float(courant_component.min())),
+            abs(float(courant_component.max())),
+        )
+        assert max_abs_courant <= 1.0
+
+    def _verify_hyperbolic_cfl(
+        self,
+        *,
+        g: float,
+        dt_over_dxy: tuple,
+    ):
+        np.maximum(self['h'], 0.0, out=self._wave_speed)
+        self._wave_speed *= g
+        np.sqrt(self._wave_speed, out=self._wave_speed)
+
+        self._abs_velocity.fill(0.0)
+        np.abs(self['uh'], out=self._velocity)
+        np.divide(self._velocity, self['h'], where=self._mask, out=self._abs_velocity)
+        self._abs_velocity += self._wave_speed
+        max_cfl_x = float(self._abs_velocity.max()) * dt_over_dxy[0]
+
+        self._abs_velocity.fill(0.0)
+        np.abs(self['vh'], out=self._velocity)
+        np.divide(self._velocity, self['h'], where=self._mask, out=self._abs_velocity)
+        self._abs_velocity += self._wave_speed
+        max_cfl_y = float(self._abs_velocity.max()) * dt_over_dxy[1]
+
+        assert max(max_cfl_x, max_cfl_y) < 1.0
+
+    def _apply_deep_boundary_elevation(
+        self,
+        *,
+        time_seconds: float,
+        current_bathymetry: np.ndarray,
+    ):
+        if self.boundary_elevation_fn is None:
+            return
+        forced_elevation = self.boundary_elevation_fn(time_seconds)
+        self['h'][:, 0] = current_bathymetry[:, 0] + forced_elevation
+
+    def _apply_deep_boundary_state(
+        self,
+        *,
+        time_seconds: float,
+        current_bathymetry: np.ndarray,
+        g: float,
+    ):
+        if self.boundary_elevation_fn is None:
+            return
+        forced_elevation = self.boundary_elevation_fn(time_seconds)
+        deep_depth = current_bathymetry[:, 0]
+        forced_h = deep_depth + forced_elevation
+        wave_speed = np.sqrt(g * deep_depth)
+        self['h'][:, 0] = forced_h
+        self['vh'][:, 0] = forced_h * (wave_speed / deep_depth) * forced_elevation
+        self['uh'][:, 0] = 0.0
+
+    def __call__(
+        self,
+        *,
+        nt: int,
+        dt: float,
+        g: float,
+        dt_over_dxy: tuple,
+        start_time: float = 0.0,
+        outfreq: int = 1,
+        cfl_check_frequency: int = 10,
+        record_full_fields: bool = False,
+        eps: float = 1e-7,
+    ):
+        nx = self['h'].shape[0]
+        shore_elevation = np.empty((nt + 1, nx))
+        times = np.arange(nt + 1) * dt
+        surface_frames = []
+        bathymetry_frames = []
+        frame_times = []
+
+        for it in range(nt + 1):
+            relative_time = it * dt
+            global_time = start_time + relative_time
+            current_bathymetry = self.bathymetry_fn(global_time)
+            if it != 0:
+                np.greater(self['h'], eps, out=self._mask)
+                for axis, key in enumerate(('uh', 'vh')):
+                    self._update_courant_numbers(
+                        axis=axis,
+                        key=key,
+                        dt_over_dxy=dt_over_dxy,
+                    )
+                if it == 1 or it % cfl_check_frequency == 0:
+                    self._verify_hyperbolic_cfl(g=g, dt_over_dxy=dt_over_dxy)
+                self.solvers['h'].advance(n_steps=1)
+                self._apply_deep_boundary_elevation(
+                    time_seconds=global_time,
+                    current_bathymetry=current_bathymetry,
+                )
+                for axis, key in enumerate(('uh', 'vh')):
+                    self._apply_half_rhs(
+                        key=key,
+                        axis=axis,
+                        current_bathymetry=current_bathymetry,
+                        g_times_dt_over_dxy=g * dt_over_dxy[axis],
+                    )
+                    self.solvers[key].advance(n_steps=1)
+                    self._apply_half_rhs(
+                        key=key,
+                        axis=axis,
+                        current_bathymetry=current_bathymetry,
+                        g_times_dt_over_dxy=g * dt_over_dxy[axis],
+                    )
+                self._apply_deep_boundary_state(
+                    time_seconds=global_time,
+                    current_bathymetry=current_bathymetry,
+                    g=g,
+                )
+
+            shore_elevation[it] = self['h'][:, -1] - current_bathymetry[:, -1]
+            if record_full_fields and it % outfreq == 0:
+                surface_frames.append((self['h'] - current_bathymetry).copy())
+                bathymetry_frames.append(current_bathymetry.copy())
+                frame_times.append(relative_time)
+
+        return {
+            'times': times,
+            'shore_elevation': shore_elevation,
+            'surface_frames': surface_frames,
+            'bathymetry_frames': bathymetry_frames,
+            'frame_times': frame_times,
+            'final_h': self['h'].copy(),
+            'final_uh': self['uh'].copy(),
+            'final_vh': self['vh'].copy(),
+        }
+
+
+
+
+def run_comparison_experiment(
+    *,
+    grid_size: int,
+    spinup_nt: int,
+    measurement_nt: int,
+    dt: float,
+    perturbations: list,
+    options: Options,
+    stepper: Stepper,
+    cfl_check_frequency: int = 10,
+    record_full_fields: bool = False,
+    outfreq: int = 1,
+):
+    dx = DOMAIN_LENGTH_X / grid_size
+    dy = DOMAIN_LENGTH_Y / grid_size
+    dt_over_dxy = (dt / dx, dt / dy)
+    spinup_duration = spinup_nt * dt
+
+    x_centers = (np.arange(grid_size) + 0.5) * dx
+    y_centers = (np.arange(grid_size) + 0.5) * dy
+    x_grid, y_grid = np.meshgrid(x_centers, y_centers, indexing='ij')
+
+    boundary_elevation_fn = make_boundary_elevation_function(
+        x_coords=x_centers,
+        domain_length_x=DOMAIN_LENGTH_X,
+        background_amplitude=BACKGROUND_WAVE_AMPLITUDE,
+        background_period=BACKGROUND_WAVE_PERIOD,
+        perturbations=perturbations,
+    )
+
+    reference_bathymetry_fn = make_bathymetry_function(
+        x_coords=x_centers,
+        y_coords=y_centers,
+        y_grid=y_grid,
+        deep_depth=DEEP_EDGE_DEPTH,
+        slope_y=BATHYMETRY_SLOPE_Y,
+        domain_length_x=DOMAIN_LENGTH_X,
+        amplitude=0.0,
+        sigma=DEFORMATION_SIGMA,
+        initial_x=DEFORMATION_INITIAL_X,
+        center_y=DEFORMATION_Y,
+        velocity_x=DEFORMATION_VELOCITY_X,
+        motion_start_time=spinup_duration,
+    )
+
+    deformed_bathymetry_fn = make_bathymetry_function(
+        x_coords=x_centers,
+        y_coords=y_centers,
+        y_grid=y_grid,
+        deep_depth=DEEP_EDGE_DEPTH,
+        slope_y=BATHYMETRY_SLOPE_Y,
+        domain_length_x=DOMAIN_LENGTH_X,
+        amplitude=DEFORMATION_AMPLITUDE,
+        sigma=DEFORMATION_SIGMA,
+        initial_x=DEFORMATION_INITIAL_X,
+        center_y=DEFORMATION_Y,
+        velocity_x=DEFORMATION_VELOCITY_X,
+        motion_start_time=spinup_duration,
+    )
+
+    spinup_output = ShallowWaterEquationsIntegratorWithBathymetry(
+        h_initial=reference_bathymetry_fn(0.0),
+        bathymetry_fn=reference_bathymetry_fn,
+        boundary_elevation_fn=boundary_elevation_fn,
+        options=options,
+        stepper=stepper,
+    )(
+        nt=spinup_nt,
+        dt=dt,
+        g=GRAVITY,
+        dt_over_dxy=dt_over_dxy,
+        start_time=0.0,
+        cfl_check_frequency=cfl_check_frequency,
+    )
+
+    spinup_surface_elevation = (
+        spinup_output['final_h'] - reference_bathymetry_fn(spinup_duration)
+    )
+    deformed_h_initial = (
+        deformed_bathymetry_fn(spinup_duration) + spinup_surface_elevation
+    )
+
+    deformed_output = ShallowWaterEquationsIntegratorWithBathymetry(
+        h_initial=deformed_h_initial,
+        uh_initial=spinup_output['final_uh'],
+        vh_initial=spinup_output['final_vh'],
+        bathymetry_fn=deformed_bathymetry_fn,
+        boundary_elevation_fn=boundary_elevation_fn,
+        options=options,
+        stepper=stepper,
+    )(
+        nt=measurement_nt,
+        dt=dt,
+        g=GRAVITY,
+        dt_over_dxy=dt_over_dxy,
+        start_time=spinup_duration,
+        outfreq=outfreq,
+        cfl_check_frequency=cfl_check_frequency,
+        record_full_fields=record_full_fields,
+    )
+
+    reference_output = ShallowWaterEquationsIntegratorWithBathymetry(
+        h_initial=spinup_output['final_h'],
+        uh_initial=spinup_output['final_uh'],
+        vh_initial=spinup_output['final_vh'],
+        bathymetry_fn=reference_bathymetry_fn,
+        boundary_elevation_fn=boundary_elevation_fn,
+        options=options,
+        stepper=stepper,
+    )(
+        nt=measurement_nt,
+        dt=dt,
+        g=GRAVITY,
+        dt_over_dxy=dt_over_dxy,
+        start_time=spinup_duration,
+        outfreq=outfreq,
+        cfl_check_frequency=cfl_check_frequency,
+        record_full_fields=record_full_fields,
+    )
+
+    abs_shore_difference = np.abs(
+        deformed_output['shore_elevation'] - reference_output['shore_elevation']
+    )
+    time_integrated_shore_l1 = integrate_trapezoid_uniform(abs_shore_difference, dt, axis=0)
+    space_integrated_shore_l1 = dx * np.sum(abs_shore_difference, axis=1)
+
+    difference_frames = [
+        deformed_frame - reference_frame
+        for deformed_frame, reference_frame in zip(
+            deformed_output['surface_frames'],
+            reference_output['surface_frames'],
+        )
+    ]
+
+    return {
+        'grid_size': grid_size,
+        'spinup_nt': spinup_nt,
+        'nt': measurement_nt,
+        'dx': dx,
+        'dy': dy,
+        'dt': dt,
+        'spinup_duration': spinup_duration,
+        'x_centers': x_centers,
+        'y_centers': y_centers,
+        'x_grid': x_grid,
+        'y_grid': y_grid,
+        'times': deformed_output['times'],
+        'time_integrated_shore_l1': time_integrated_shore_l1,
+        'space_integrated_shore_l1': space_integrated_shore_l1,
+        'difference_frames': difference_frames,
+        'bathymetry_frames': deformed_output['bathymetry_frames'],
+        'frame_times': deformed_output['frame_times'],
+    }
+
+
+def compute_convergence_metrics(*, coarse_res: dict, fine_res: dict):
+    coarse_n = coarse_res['grid_size']
+    fine_time_integral_restricted = (
+        fine_res['time_integrated_shore_l1'].reshape(coarse_n, 2).mean(axis=1)
+    )
+    error_along_shore = coarse_res['dx'] * np.sum(
+        np.abs(coarse_res['time_integrated_shore_l1'] - fine_time_integral_restricted)
+    )
+
+    fine_space_integral_restricted = fine_res['space_integrated_shore_l1'][::2]
+    abs_diff_over_time = np.abs(
+        coarse_res['space_integrated_shore_l1'] - fine_space_integral_restricted
+    )
+    error_over_time = integrate_trapezoid_uniform(abs_diff_over_time, coarse_res['dt'], axis=0)
+
+    total_shore_norm_x = fine_res['dx'] * np.sum(fine_res['time_integrated_shore_l1'])
+    total_shore_norm_t = integrate_trapezoid_uniform(
+        fine_res['space_integrated_shore_l1'],
+        fine_res['dt'],
+        axis=0,
+    )
+    relative_error_along_shore = float(error_along_shore / max(total_shore_norm_x, 1e-12))
+    relative_error_over_time = float(error_over_time / max(total_shore_norm_t, 1e-12))
+
+    return {
+        'coarse_n': coarse_n,
+        'fine_n': fine_res['grid_size'],
+        'coarse_dx': coarse_res['dx'],
+        'coarse_dt': coarse_res['dt'],
+        'error_along_shore': float(error_along_shore),
+        'error_over_time': float(error_over_time),
+        'relative_error_along_shore': relative_error_along_shore,
+        'relative_error_over_time': relative_error_over_time,
+        'max_relative_error': max(relative_error_along_shore, relative_error_over_time),
+    }
+
+
+
+
+shared_options = Options(nonoscillatory=True, infinite_gauge=True)
+shared_stepper = Stepper(options=shared_options, n_dims=2, n_threads=1)
+
+boundary_perturbations = generate_boundary_perturbations(
+    seed=RANDOM_SEED,
+    domain_length_x=DOMAIN_LENGTH_X,
+    min_count=MIN_BOUNDARY_PERTURBATIONS,
+    max_count=MAX_BOUNDARY_PERTURBATIONS,
+    amplitude_range=PERTURBATION_AMPLITUDE_RANGE,
+    period_range=PERTURBATION_PERIOD_RANGE,
+    gaussian_width=PERTURBATION_GAUSSIAN_WIDTH,
+)
+
+base_dt = SIMULATION_TIME / BASE_TIME_STEPS
+base_spinup_steps = int(round(SPINUP_TIME / base_dt))
+actual_spinup_duration = base_spinup_steps * base_dt
+
+print(
+    f"Wyznaczone parametry: Lx = {DOMAIN_LENGTH_X:.1f} m, "
+    f"spin-up = {actual_spinup_duration:.1f} s "
+    f"(dojście fal tła: {DEEP_TO_SHORE_TRAVEL_TIME:.1f} s), "
+    f"czas symulacji = {SIMULATION_TIME:.1f} s "
+    f"(dojście fal garbu: {DEFORMATION_TO_SHORE_TRAVEL_TIME:.1f} s), "
+    f"BASE_TIME_STEPS = {BASE_TIME_STEPS}.",
+    flush=True,
+)
+print(
+    f"Wylosowano {len(boundary_perturbations)} zaburzeń brzegowych (seed={RANDOM_SEED}).",
+    flush=True,
+)
+
+convergence_results = {}
+tested_grid_sizes = [INITIAL_GRID_SIZE]
+convergence_history = []
+convergence_reached = False
+
+initial_should_record = USE_FINEST_GRID_FOR_ANIMATION or (
+    INITIAL_GRID_SIZE == FIXED_ANIMATION_GRID_SIZE
+)
+initial_result = run_comparison_experiment(
+    grid_size=INITIAL_GRID_SIZE,
+    spinup_nt=base_spinup_steps,
+    measurement_nt=BASE_TIME_STEPS,
+    dt=base_dt,
+    perturbations=boundary_perturbations,
+    options=shared_options,
+    stepper=shared_stepper,
+    cfl_check_frequency=CFL_CHECK_FREQUENCY,
+    record_full_fields=initial_should_record,
+    outfreq=max(1, BASE_TIME_STEPS // ANIMATION_FRAME_COUNT),
+)
+convergence_results[INITIAL_GRID_SIZE] = initial_result
+print(
+    f"Siatka bazowa {INITIAL_GRID_SIZE}x{INITIAL_GRID_SIZE} policzona "
+    f"(dx={initial_result['dx']:.1f} m, dt={initial_result['dt']:.3f} s).",
+    flush=True,
+)
+
+current_grid_size = INITIAL_GRID_SIZE
+for iteration_index in range(1, MAX_CONVERGENCE_ITERATIONS + 1):
+    next_grid_size = current_grid_size * 2
+    refinement_factor = next_grid_size // INITIAL_GRID_SIZE
+    dt = base_dt / refinement_factor
+    spinup_nt = base_spinup_steps * refinement_factor
+    measurement_nt = BASE_TIME_STEPS * refinement_factor
+    should_record_animation = USE_FINEST_GRID_FOR_ANIMATION or (
+        next_grid_size == FIXED_ANIMATION_GRID_SIZE
+    )
+    outfreq = max(1, measurement_nt // ANIMATION_FRAME_COUNT)
+
+    fine_res = run_comparison_experiment(
+        grid_size=next_grid_size,
+        spinup_nt=spinup_nt,
+        measurement_nt=measurement_nt,
+        dt=dt,
+        perturbations=boundary_perturbations,
+        options=shared_options,
+        stepper=shared_stepper,
+        cfl_check_frequency=CFL_CHECK_FREQUENCY,
+        record_full_fields=should_record_animation,
+        outfreq=outfreq,
+    )
+    coarse_res = convergence_results[current_grid_size]
+    if USE_FINEST_GRID_FOR_ANIMATION:
+        coarse_res['difference_frames'] = []
+        coarse_res['bathymetry_frames'] = []
+
+    convergence_results[next_grid_size] = fine_res
+    tested_grid_sizes.append(next_grid_size)
+
+    metrics = compute_convergence_metrics(coarse_res=coarse_res, fine_res=fine_res)
+    convergence_history.append(metrics)
+    current_grid_size = next_grid_size
+
+    pair_label = f"{metrics['coarse_n']}->{metrics['fine_n']}"
+    order_suffix = ''
+
+    print(
+        f"[Iteracja {iteration_index}/{MAX_CONVERGENCE_ITERATIONS}] "
+        f"Nowy punkt wykresu zbieżności ({pair_label:>7s}) | "
+        f"dx={metrics['coarse_dx']:5.1f} m, dt={metrics['coarse_dt']:5.3f} s | "
+        f"e_x={100.0 * metrics['relative_error_along_shore']:.2f}% (E_x={metrics['error_along_shore']:.4e}) | "
+        f"e_t={100.0 * metrics['relative_error_over_time']:.2f}% (E_t={metrics['error_over_time']:.4e})"
+        f"{order_suffix}",
+        flush=True,
+    )
+
+    if metrics['max_relative_error'] <= CONVERGENCE_RELATIVE_THRESHOLD:
+        convergence_reached = True
+        break
+
+status_text = (
+    f"Osiągnięto próg względny <= {100.0 * CONVERGENCE_RELATIVE_THRESHOLD:.2f}% "
+    f"po {len(convergence_history)} iteracjach (siatka końcowa {tested_grid_sizes[-1]}x{tested_grid_sizes[-1]})."
+    if convergence_reached
+    else f"Osiągnięto limit MAX_CONVERGENCE_ITERATIONS = {MAX_CONVERGENCE_ITERATIONS} "
+    f"przed zejściem poniżej progu {100.0 * CONVERGENCE_RELATIVE_THRESHOLD:.2f}%."
+)
+print(status_text, flush=True)
+
+if USE_FINEST_GRID_FOR_ANIMATION:
+    main_result = convergence_results[tested_grid_sizes[-1]]
+elif FIXED_ANIMATION_GRID_SIZE in convergence_results:
+    main_result = convergence_results[FIXED_ANIMATION_GRID_SIZE]
+else:
+    main_scale = FIXED_ANIMATION_GRID_SIZE / INITIAL_GRID_SIZE
+    main_measurement_nt = max(1, int(round(BASE_TIME_STEPS * main_scale)))
+    main_dt = SIMULATION_TIME / main_measurement_nt
+    main_spinup_nt = int(round(SPINUP_TIME / main_dt))
+    main_outfreq = max(1, main_measurement_nt // ANIMATION_FRAME_COUNT)
+    main_result = run_comparison_experiment(
+        grid_size=FIXED_ANIMATION_GRID_SIZE,
+        spinup_nt=main_spinup_nt,
+        measurement_nt=main_measurement_nt,
+        dt=main_dt,
+        perturbations=boundary_perturbations,
+        options=shared_options,
+        stepper=shared_stepper,
+        cfl_check_frequency=CFL_CHECK_FREQUENCY,
+        record_full_fields=True,
+        outfreq=main_outfreq,
+    )
+
+max_abs_surface_diff = max(
+    float(np.max(np.abs(main_result['difference_frames']))),
+    1e-4,
+)
+animation_zlim = (-1.15 * max_abs_surface_diff, 1.15 * max_abs_surface_diff)
+bathymetry_levels = np.linspace(
+    SHALLOW_EDGE_DEPTH - DEFORMATION_AMPLITUDE,
+    DEEP_EDGE_DEPTH,
+    15,
+)
+
+
+
+
+
+def plot_difference_frame(frame_index: int):
+    fig, ax = pyplot.subplots(subplot_kw={'projection': '3d'})
+    ax.plot_wireframe(
+        main_result['x_grid'],
+        main_result['y_grid'],
+        main_result['difference_frames'][frame_index],
+        color='blue',
+        linewidth=0.5,
+        rcount=40,
+        ccount=40,
+    )
+    ax.set_zlim(animation_zlim)
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.pane.fill = False
+        axis.pane.set_edgecolor('black')
+        axis.pane.set_alpha(1)
+    ax.grid(False)
+    ax.set_xlabel('x [m]')
+    ax.set_ylabel('y [m]')
+    ax.set_zlabel(r'$\Delta\zeta$ [m]')
+    ax.set_title(
+        f"t = {main_result['frame_times'][frame_index]:.1f} s "
+        f"(siatka {main_result['grid_size']}x{main_result['grid_size']}, "
+        f"po spin-up {main_result['spinup_duration']:.0f} s)"
+    )
+    ax.set_proj_type('ortho')
+    contours = ax.contourf(
+        main_result['x_grid'],
+        main_result['y_grid'],
+        main_result['bathymetry_frames'][frame_index],
+        levels=bathymetry_levels,
+        zdir='z',
+        offset=animation_zlim[0],
+    )
+    pyplot.colorbar(contours, pad=0.1, aspect=10, fraction=0.04, label='batymetria b(t, x, y) [m]')
+    return fig
+
+
+show_anim(plot_difference_frame, range(len(main_result['difference_frames'])))
+
+fig_shore, (ax_along_shore, ax_over_time) = pyplot.subplots(1, 2, figsize=(13, 4.5))
+
+ax_along_shore.plot(
+    main_result['x_centers'],
+    main_result['time_integrated_shore_l1'],
+    color='navy',
+    linewidth=1.8,
+)
+ax_along_shore.set_xlabel('Położenie wzdłuż brzegu x [m]')
+ax_along_shore.set_ylabel(r'$\int_0^T |\Delta\zeta(t, x, L_y)|\,dt$ [m$\cdot$s]')
+ax_along_shore.set_title(
+    f"Norma $L^1$ różnicy na brzegu po czasie ({main_result['grid_size']}x{main_result['grid_size']})"
+)
+ax_along_shore.grid(True, alpha=0.3)
+
+ax_over_time.plot(
+    main_result['times'],
+    main_result['space_integrated_shore_l1'],
+    color='darkred',
+    linewidth=1.8,
+)
+ax_over_time.set_xlabel('Czas od startu odkształcenia t [s]')
+ax_over_time.set_ylabel(r'$\int_0^{L_x} |\Delta\zeta(t, x, L_y)|\,dx$ [m$^2$]')
+ax_over_time.set_title(
+    f"Norma $L^1$ różnicy na brzegu po linii brzegu ({main_result['grid_size']}x{main_result['grid_size']})"
+)
+ax_over_time.grid(True, alpha=0.3)
+
+fig_shore.tight_layout()
+show_plot('shore_l1_integrals')
+
+coarse_dx_array = np.array([item['coarse_dx'] for item in convergence_history])
+errors_shore_array = np.array([item['error_along_shore'] for item in convergence_history])
+errors_time_array = np.array([item['error_over_time'] for item in convergence_history])
+rel_errors_shore_array = np.array([item['relative_error_along_shore'] for item in convergence_history])
+rel_errors_time_array = np.array([item['relative_error_over_time'] for item in convergence_history])
+
+if len(errors_shore_array) >= 2:
+    orders_shore = np.log2(errors_shore_array[:-1] / errors_shore_array[1:])
+    orders_time = np.log2(errors_time_array[:-1] / errors_time_array[1:])
+    print('Empiryczny rząd zbieżności p (wykres po x):', np.round(orders_shore, 3))
+    print('Empiryczny rząd zbieżności p (wykres po t):', np.round(orders_time, 3))
+
+fig_conv, ax_conv = pyplot.subplots(figsize=(7.5, 5.0))
+ax_conv.loglog(
+    coarse_dx_array,
+    rel_errors_shore_array,
+    marker='o',
+    linewidth=2.0,
+    label=r'$e_x(\Delta x) = \frac{\int_0^{L_x} |M_x^{(k)} - M_x^{(k+1)}|\,dx}{\int_0^{L_x} M_x^{(k+1)}\,dx}$',
+)
+ax_conv.loglog(
+    coarse_dx_array,
+    rel_errors_time_array,
+    marker='s',
+    linewidth=2.0,
+    label=r'$e_t(\Delta x) = \frac{\int_0^{T} |M_t^{(k)} - M_t^{(k+1)}|\,dt}{\int_0^{T} M_t^{(k+1)}\,dt}$',
+)
+ax_conv.axhline(
+    CONVERGENCE_RELATIVE_THRESHOLD,
+    linestyle='-.',
+    color='green',
+    linewidth=1.5,
+    label=f'Próg zbieżności ({100.0 * CONVERGENCE_RELATIVE_THRESHOLD:.1f}%)',
+)
+
+if len(coarse_dx_array) >= 2:
+    reference_anchor = max(rel_errors_shore_array[0], rel_errors_time_array[0])
+    ax_conv.loglog(
+        coarse_dx_array,
+        reference_anchor * (coarse_dx_array / coarse_dx_array[0]),
+        linestyle='--',
+        color='gray',
+        label=r'Odniesienie $\mathcal{O}(\Delta x)$',
+    )
+    ax_conv.loglog(
+        coarse_dx_array,
+        reference_anchor * (coarse_dx_array / coarse_dx_array[0]) ** 2,
+        linestyle=':',
+        color='black',
+        label=r'Odniesienie $\mathcal{O}(\Delta x^2)$',
+    )
+
+ax_conv.invert_xaxis()
+ax_conv.set_xlabel(r'Krok przestrzenny grubszej siatki $\Delta x$ [m] ($\Delta t \propto \Delta x$)')
+ax_conv.set_ylabel('Względna scałkowana norma różnicy między iteracjami')
+ax_conv.set_title('Zbieżność numeryczna miar wpływu odkształcenia na brzegu')
+ax_conv.grid(True, which='both', alpha=0.3)
+ax_conv.legend()
+fig_conv.tight_layout()
+show_plot('convergence_study')

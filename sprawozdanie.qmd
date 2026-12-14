@@ -63,13 +63,13 @@ Pierwsze skutki dodania obiektu widać na brzegu od chwili $t \approx 70 \mathrm
 
 ## 4. Analiza zbieżności numerycznej
 
-Zbieżność zbadano na ciągu zagnieżdżonych siatek ($N \to 2N$, zaczynając od $20\times 20$) przy jednoczesnym skalowaniu $\Delta t \propto \Delta x$ dla zachowania stałej liczba Couranta. Pętla kończy się po spełnieniu $\max(e_x, e_t) \le \ConvThresholdPct\%$ lub po osiągnięciu limitu iteracji.
+Zbieżność zbadano na ciągu zagnieżdżonych siatek ($N \to 2N$, zaczynając od $\InitialGrid\times\InitialGrid$) przy jednoczesnym skalowaniu $\Delta t \propto \Delta x$ dla zachowania stałej liczba Couranta. Pętla kończy się po spełnieniu $\max(e_x, e_t) \le \ConvThresholdPct\%$ lub po osiągnięciu limitu iteracji.
 
 ~~~{=latex}
 \input{generated/convergence_table.tex}
 ~~~
 
-![Zależność względnych norm $L^1$ różnicy między kolejnymi zagęszczeniami siatki od kroku przestrzennego $\Delta x$ w skali podwójnie logarytmicznej wraz z liniami odniesienia 1. i 2. rzędu.](figures/convergence_study.png){width=61%}
+![Zależność względnych norm $L^1$ różnicy między kolejnymi zagęszczeniami siatki od kroku przestrzennego $\Delta x$ w skali logarytmicznej wraz z liniami odniesienia 1. i 2. rzędu.](figures/convergence_study.png){width=61%}
 
 ## 5. Wnioski
 

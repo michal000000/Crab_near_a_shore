@@ -1,0 +1,41 @@
+name: Generowanie sprawozdania PDF
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-pdf:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Pobranie repozytorium
+        uses: actions/checkout@v4
+
+      - name: Konfiguracja Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalacja bibliotek Pythona
+        run: pip install -r requirements.txt
+
+      - name: Uruchomienie symulacji i wygenerowanie wykresow
+        run: python simulation.py
+
+      - name: Konfiguracja Quarto i TinyTeX
+        uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          tinytex: true
+
+      - name: Kompilacja sprawozdania do PDF
+        run: quarto render sprawozdanie.qmd --to pdf
+
+      - name: Zapisanie PDF jako artefaktu
+        uses: actions/upload-artifact@v4
+        with:
+          name: sprawozdanie-pdf
+          path: sprawozdanie.pdf
+          retention-days: 90

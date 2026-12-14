@@ -681,7 +681,7 @@ def save_shore_integrals_figure(*, result: dict, output_path: str):
         linewidth=1.8,
     )
     ax_along_shore.set_xlabel('Położenie wzdłuż brzegu $x$ [m]', fontsize=9)
-    ax_along_shore.set_ylabel(r'$\int_0^T \vert{}\Delta\zeta(t, x, L_y)\vert{}\,dt$ [m$\cdot$s]', fontsize=9)
+    ax_along_shore.set_ylabel(r'$\int_0^T |\Delta\zeta(t, x, L_y)|\,dt$ [m$\cdot$s]', fontsize=9)
     ax_along_shore.set_title(
         f"Norma $L^1$ na brzegu po czasie ({result['grid_size']}×{result['grid_size']})",
         fontsize=10,
@@ -703,7 +703,7 @@ def save_shore_integrals_figure(*, result: dict, output_path: str):
         label=rf'$\tau(y_0 \to L_y) = {DEFORMATION_TO_SHORE_TRAVEL_TIME:.1f}$ s',
     )
     ax_over_time.set_xlabel('Czas od startu odkształcenia $t$ [s]', fontsize=9)
-    ax_over_time.set_ylabel(r'$\int_0^{L_x} \vert{}\Delta\zeta(t, x, L_y)\vert{}\,dx$ [m$^2$]', fontsize=9)
+    ax_over_time.set_ylabel(r'$\int_0^{L_x} |\Delta\zeta(t, x, L_y)|\,dx$ [m$^2$]', fontsize=9)
     ax_over_time.set_title(
         f"Norma $L^1$ na brzegu po linii brzegu ({result['grid_size']}×{result['grid_size']})",
         fontsize=10,
@@ -790,3 +790,182 @@ def write_latex_artifacts(
     max_shore_space_int = float(np.max(main_result['space_integrated_shore_l1']))
 
     if convergence_reached:
+        conv_status = (
+            f"Osiągnięto zadany próg względny $\\le {100.0 * CONVERGENCE_RELATIVE_THRESHOLD:.1f}\\%$ "
+            f"po {len(history)} iteracjach (siatka końcowa "
+            f"${main_result['grid_size']}\\times{main_result['grid_size']}$)."
+        )
+    else:
+        conv_status = (
+            f"Osiągnięto limit {MAX_CONVERGENCE_ITERATIONS} iteracji "
+            f"(siatka końcowa ${main_result['grid_size']}\\times{main_result['grid_size']}$, "
+            f"błąd maksymalny ${100.0 * last_metrics['max_relative_error']:.2f}\\%$)."
+        )
+
+    macros = [
+        f"\\newcommand{{\\CommitSha}}{{{commit_sha}}}",
+        f"\\newcommand{{\\RunDate}}{{{run_date}}}",
+        f"\\newcommand{{\\DomainLx}}{{{DOMAIN_LENGTH_X:.1f}}}",
+        f"\\newcommand{{\\DomainLy}}{{{DOMAIN_LENGTH_Y:.1f}}}",
+        f"\\newcommand{{\\DepthDeep}}{{{DEEP_EDGE_DEPTH:.1f}}}",
+        f"\\newcommand{{\\DepthShallow}}{{{SHALLOW_EDGE_DEPTH:.1f}}}",
+        f"\\newcommand{{\\BathymetrySlope}}{{{BATHYMETRY_SLOPE_Y:.5f}}}",
+        f"\\newcommand{{\\DeformAmp}}{{{DEFORMATION_AMPLITUDE:.2f}}}",
+        f"\\newcommand{{\\DeformSigma}}{{{DEFORMATION_SIGMA:.1f}}}",
+        f"\\newcommand{{\\DeformXInit}}{{{DEFORMATION_INITIAL_X:.1f}}}",
+        f"\\newcommand{{\\DeformY}}{{{DEFORMATION_Y:.1f}}}",
+        f"\\newcommand{{\\DeformVel}}{{{DEFORMATION_VELOCITY_X:.1f}}}",
+        f"\\newcommand{{\\CritVel}}{{{CRITICAL_VELOCITY_AT_TRACK:.2f}}}",
+        f"\\newcommand{{\\FroudeNum}}{{{FROUDE_NUMBER:.2f}}}",
+        f"\\newcommand{{\\SpinupTime}}{{{main_result['spinup_duration']:.1f}}}",
+        f"\\newcommand{{\\DeepTravelTime}}{{{DEEP_TO_SHORE_TRAVEL_TIME:.1f}}}",
+        f"\\newcommand{{\\SimTime}}{{{SIMULATION_TIME:.1f}}}",
+        f"\\newcommand{{\\DeformTravelTime}}{{{DEFORMATION_TO_SHORE_TRAVEL_TIME:.1f}}}",
+        f"\\newcommand{{\\ShoreObsTime}}{{{SHORE_OBSERVATION_TIME:.1f}}}",
+        f"\\newcommand{{\\BgAmp}}{{{BACKGROUND_WAVE_AMPLITUDE:.2f}}}",
+        f"\\newcommand{{\\BgPeriod}}{{{BACKGROUND_WAVE_PERIOD:.1f}}}",
+        f"\\newcommand{{\\RandomSeedVal}}{{{RANDOM_SEED}}}",
+        f"\\newcommand{{\\PerturbCount}}{{{perturbation_count}}}",
+        f"\\newcommand{{\\InitialGrid}}{{{INITIAL_GRID_SIZE}}}",
+        f"\\newcommand{{\\FinalGrid}}{{{main_result['grid_size']}}}",
+        f"\\newcommand{{\\FinalDx}}{{{main_result['dx']:.1f}}}",
+        f"\\newcommand{{\\FinalDy}}{{{main_result['dy']:.1f}}}",
+        f"\\newcommand{{\\FinalDt}}{{{main_result['dt']:.3f}}}",
+        f"\\newcommand{{\\MaxShoreTimeInt}}{{{max_shore_time_int:.2f}}}",
+        f"\\newcommand{{\\MaxShoreSpaceInt}}{{{max_shore_space_int:.2f}}}",
+        f"\\newcommand{{\\TotalShoreLOneNorm}}{{{total_l1_norm:.1f}}}",
+        f"\\newcommand{{\\ConvThresholdPct}}{{{100.0 * CONVERGENCE_RELATIVE_THRESHOLD:.1f}}}",
+        f"\\newcommand{{\\FinalRelExPct}}{{{100.0 * last_metrics['relative_error_along_shore']:.2f}}}",
+        f"\\newcommand{{\\FinalRelEtPct}}{{{100.0 * last_metrics['relative_error_over_time']:.2f}}}",
+        f"\\newcommand{{\\ConvStatusSentence}}{{{conv_status}}}",
+    ]
+    with open('generated/summary_macros.tex', 'w', encoding='utf-8') as macro_file:
+        macro_file.write('\n'.join(macros) + '\n')
+
+    table_lines = [
+        '\\begin{table}[H]',
+        '\\centering',
+        '\\footnotesize',
+        '\\caption{Wyniki pętli zbieżności dla zagnieżdżonych siatek przy stałej falowej liczbie Couranta.}',
+        '\\begin{tabular}{ccccccc}',
+        '\\toprule',
+        'Para siatek & $\\Delta x$ [m] & $\\Delta t$ [s] & $E_x$ [m$^2\\cdot$s] & $e_x$ [\\%] & $E_t$ [m$^2\\cdot$s] & $e_t$ [\\%] \\\\',
+        '\\midrule',
+    ]
+    for item in history:
+        pair_str = f"${item['coarse_n']}\\to{item['fine_n']}$"
+        row = (
+            f"{pair_str} & {item['coarse_dx']:.1f} & {item['coarse_dt']:.3f} & "
+            f"{format_sci_latex(item['error_along_shore'])} & {100.0 * item['relative_error_along_shore']:.2f} & "
+            f"{format_sci_latex(item['error_over_time'])} & {100.0 * item['relative_error_over_time']:.2f} \\\\"
+        )
+        table_lines.append(row)
+
+    table_lines.extend([
+        '\\bottomrule',
+        '\\end{tabular}',
+        '\\end{table}',
+    ])
+    with open('generated/convergence_table.tex', 'w', encoding='utf-8') as table_file:
+        table_file.write('\n'.join(table_lines) + '\n')
+
+
+def main():
+    os.makedirs('figures', exist_ok=True)
+    os.makedirs('generated', exist_ok=True)
+
+    shared_options = Options(nonoscillatory=True, infinite_gauge=True)
+    shared_stepper = Stepper(options=shared_options, n_dims=2, n_threads=1)
+
+    boundary_perturbations = generate_boundary_perturbations(
+        seed=RANDOM_SEED,
+        domain_length_x=DOMAIN_LENGTH_X,
+        min_count=MIN_BOUNDARY_PERTURBATIONS,
+        max_count=MAX_BOUNDARY_PERTURBATIONS,
+        amplitude_range=PERTURBATION_AMPLITUDE_RANGE,
+        period_range=PERTURBATION_PERIOD_RANGE,
+        gaussian_width=PERTURBATION_GAUSSIAN_WIDTH,
+    )
+
+    base_dt = SIMULATION_TIME / BASE_TIME_STEPS
+    base_spinup_steps = int(round(SPINUP_TIME / base_dt))
+
+    convergence_results = {}
+    tested_grid_sizes = [INITIAL_GRID_SIZE]
+    convergence_history = []
+    convergence_reached = False
+
+    initial_result = run_comparison_experiment(
+        grid_size=INITIAL_GRID_SIZE,
+        spinup_nt=base_spinup_steps,
+        measurement_nt=BASE_TIME_STEPS,
+        dt=base_dt,
+        perturbations=boundary_perturbations,
+        options=shared_options,
+        stepper=shared_stepper,
+        cfl_check_frequency=CFL_CHECK_FREQUENCY,
+        snapshot_time_fractions=SNAPSHOT_TIME_FRACTIONS,
+    )
+    convergence_results[INITIAL_GRID_SIZE] = initial_result
+    print(
+        f"Siatka bazowa {INITIAL_GRID_SIZE}x{INITIAL_GRID_SIZE} policzona "
+        f"(dx={initial_result['dx']:.1f} m, dt={initial_result['dt']:.3f} s).",
+        flush=True,
+    )
+
+    current_grid_size = INITIAL_GRID_SIZE
+    for iteration_index in range(1, MAX_CONVERGENCE_ITERATIONS + 1):
+        next_grid_size = current_grid_size * 2
+        refinement_factor = next_grid_size // INITIAL_GRID_SIZE
+        dt = base_dt / refinement_factor
+        spinup_nt = base_spinup_steps * refinement_factor
+        measurement_nt = BASE_TIME_STEPS * refinement_factor
+
+        fine_res = run_comparison_experiment(
+            grid_size=next_grid_size,
+            spinup_nt=spinup_nt,
+            measurement_nt=measurement_nt,
+            dt=dt,
+            perturbations=boundary_perturbations,
+            options=shared_options,
+            stepper=shared_stepper,
+            cfl_check_frequency=CFL_CHECK_FREQUENCY,
+            snapshot_time_fractions=SNAPSHOT_TIME_FRACTIONS,
+        )
+        coarse_res = convergence_results[current_grid_size]
+        coarse_res['difference_snapshots'] = []
+        coarse_res['bathymetry_snapshots'] = []
+
+        convergence_results[next_grid_size] = fine_res
+        tested_grid_sizes.append(next_grid_size)
+
+        metrics = compute_convergence_metrics(coarse_res=coarse_res, fine_res=fine_res)
+        convergence_history.append(metrics)
+        current_grid_size = next_grid_size
+
+        pair_label = f"{metrics['coarse_n']}->{metrics['fine_n']}"
+        print(
+            f"[Iteracja {iteration_index}/{MAX_CONVERGENCE_ITERATIONS}] "
+            f"Para {pair_label:>7s} | e_x={100.0 * metrics['relative_error_along_shore']:.2f}% "
+            f"| e_t={100.0 * metrics['relative_error_over_time']:.2f}%",
+            flush=True,
+        )
+
+        if metrics['max_relative_error'] <= CONVERGENCE_RELATIVE_THRESHOLD:
+            convergence_reached = True
+            break
+
+    main_result = convergence_results[tested_grid_sizes[-1]]
+    save_field_snapshots_figure(result=main_result, output_path='figures/field_snapshots.png')
+    save_shore_integrals_figure(result=main_result, output_path='figures/shore_l1_integrals.png')
+    save_convergence_figure(history=convergence_history, output_path='figures/convergence_study.png')
+    write_latex_artifacts(
+        main_result=main_result,
+        history=convergence_history,
+        perturbation_count=len(boundary_perturbations),
+        convergence_reached=convergence_reached,
+    )
+
+
+if __name__ == '__main__':
+    main()

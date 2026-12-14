@@ -22,13 +22,22 @@ jobs:
       - name: Instalacja bibliotek Pythona
         run: pip install -r requirements.txt
 
+      - name: Konfiguracja Quarto
+        uses: quarto-dev/quarto-actions/setup@v2
+
+      - name: Instalacja TeX Live (XeLaTeX i jezyk polski)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            texlive-xetex \
+            texlive-latex-recommended \
+            texlive-latex-extra \
+            texlive-fonts-recommended \
+            texlive-lang-polish \
+            lmodern
+
       - name: Uruchomienie symulacji i wygenerowanie wykresow
         run: python simulation.py
-
-      - name: Konfiguracja Quarto i TinyTeX
-        uses: quarto-dev/quarto-actions/setup@v2
-        with:
-          tinytex: true
 
       - name: Kompilacja sprawozdania do PDF
         run: quarto render sprawozdanie.qmd --to pdf

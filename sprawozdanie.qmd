@@ -1,0 +1,31 @@
+---
+lang: pl
+format:
+  pdf:
+    pdf-engine: xelatex
+    documentclass: article
+    papersize: a4
+    fontsize: 10pt
+    geometry:
+      - top=1.3cm
+      - bottom=1.3cm
+      - left=1.5cm
+      - right=1.5cm
+    fig-pos: "H"
+    header-includes: |
+      \usepackage{float}
+      \usepackage{booktabs}
+      \usepackage{titlesec}
+      \titlespacing*{\section}{0pt}{7pt}{3pt}
+      \setlength{\parindent}{0pt}
+      \setlength{\parskip}{3.5pt}
+      \input{generated/summary_macros.tex}
+---
+
+```{=latex}
+\begin{center}
+{\large\bfseries Wpływ ruchomego odkształcenia dna na fale przy brzegu w modelu równań płytkiej wody}\\[3pt]
+{\small Michał Mikołajczak}\\[2pt]
+{\footnotesize Data wykonania obliczeń: \RunDate \quad|\quad Wersja kodu (commit): \texttt{\CommitSha}}
+\end{center}
+\vspace{-4pt}\hrule\vspace{6pt}

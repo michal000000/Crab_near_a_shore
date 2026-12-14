@@ -22,7 +22,7 @@ format:
       \input{generated/summary_macros.tex}
 ---
 
-```{=latex}
+~~~{=latex}
 \begin{center}
 {\large\bfseries Wpływ ruchomego odkształcenia dna na fale przy brzegu w modelu równań płytkiej wody}\\[3pt]
 {\small Michał Mikołajczak}\\[2pt]
@@ -34,17 +34,11 @@ format:
 ## 1. Cel pracy i model matematyczny
 
 Celem eksperymentu jest ilościowa ocena śladu na linii brzegu generowanego przez ruchome odkształcenie dna o profilu Gaussa, przemieszczające się równolegle do brzegu pod rozfalowaną powierzchnią morza. Zastosowano dwuwymiarowe nielepkie równania płytkiej wody:
-$$
-\frac{\partial h}{\partial t} + \nabla\cdot(h\mathbf{u}) = 0, \qquad
-\frac{\partial (hu)}{\partial t} + \nabla\cdot(hu\mathbf{u}) = -gh\frac{\partial h}{\partial x}, \qquad
-\frac{\partial (hv)}{\partial t} + \nabla\cdot(hv\mathbf{u}) = -gh\frac{\partial h}{\partial y}
-$$
+$$\frac{\partial h}{\partial t} + \nabla\cdot(h\mathbf{u}) = 0, \qquad \frac{\partial (hu)}{\partial t} + \nabla\cdot(hu\mathbf{u}) = -gh\frac{\partial h}{\partial x}, \qquad \frac{\partial (hv)}{\partial t} + \nabla\cdot(hv\mathbf{u}) = -gh\frac{\partial h}{\partial y}$$
 gdzie $h(t,x,y) = b(t,x,y) + \zeta(t,x,y)$ oznacza całkowitą grubość słupa cieczy, $\zeta$ wychylenie swobodnej powierzchni od poziomu referencyjnego, a batymetria $b(t,x,y)$ to odległość dna od poziomu referencyjnego w danym punkcie.
 
 Na gładkiej, rosnącej w stronę brzegu powierzchni dna zasymulowano ruch obiektu
-$$
-b(t,x,y) = b_0(y) - A\exp\!\left(-\frac{(x - x_0 - v_x t)^2 + (y - y_0)^2}{2\sigma^2}\right).
-$$
+$$b(t,x,y) = b_0(y) - A\exp\!\left(-\frac{(x - x_0 - v_x t)^2 + (y - y_0)^2}{2\sigma^2}\right).$$
 Parametry odkształcenia wynoszą $A = \DeformAmp\ \mathrm{m}$, $\sigma = \DeformSigma\ \mathrm{m}$, $x_0 = \DeformXInit\ \mathrm{m}$, $y_0 = \DeformY\ \mathrm{m}$ oraz $v_x = \DeformVel\ \mathrm{m/s}$. Ponieważ liniowa prędkość fazowa na torze ruchu to $c_0(y_0) = \CritVel\ \mathrm{m/s}$, lokalna liczba Froude'a wynosi $\mathrm{Fr} = v_x/c_0(y_0) = \FroudeNum$ (reżim nadkrytyczny, sprzyjający formowaniu klina falowego). Wpływ deformacji wyodrębniono poprzez odjęcie wyniku symulacji referencyjnej (bez poruszającego się obiektu) od symulacji z obiektem $\Delta\zeta = \zeta_{\mathrm{def}} - \zeta_{\mathrm{ref}}$.
 
 ## 2. Metoda numeryczna i konfiguracja eksperymentu
@@ -56,7 +50,7 @@ Przed uruchomieniem ruchu obiektu wykonano fazę rozgrzewki (*spin-up*) trwając
 
 ## 3. Ślad odkształcenia na linii brzegu
 
-Ilościowy wpływ odkształcenia na linii brzegu $y = L_y$ scharakteryzowano dwiema miarami w normie $L^1$: profilem przestrzennym scałkowanym po czasie $M_x(x) = \int_0^T |\Delta\zeta(t,x,L_y)|\,dt$ oraz przebiegiem czasowym scałkowanym wzdłuż nabrzeża $M_t(t) = \int_0^{L_x} |\Delta\zeta(t,x,L_y)|\,dx$.
+Ilościowy wpływ odkształcenia na linii brzegu $y = L_y$ scharakteryzowano dwiema miarami w normie $L^1$: profilem przestrzennym scałkowanym po czasie $M_x(x) = \int_0^T \vert{}\Delta\zeta(t,x,L_y)\vert{}\,dt$ oraz przebiegiem czasowym scałkowanym wzdłuż nabrzeża $M_t(t) = \int_0^{L_x} \vert{}\Delta\zeta(t,x,L_y)\vert{}\,dx$.
 
 ![Norma $L^1$ różnicy $\Delta\zeta$ na linii brzegu scałkowana po czasie $M_x(x)$ (po lewej) oraz wzdłuż nabrzeża $M_t(t)$ (po prawej) z zaznaczonym analitycznym czasem dojścia liniowej fali z toru odkształcenia $\tau(y_0 \to L_y)$.](figures/shore_l1_integrals.png){width=98%}
 
@@ -74,6 +68,6 @@ Zbieżność zbadano na ciągu zagnieżdżonych siatek ($N \to 2N$, zaczynając 
 
 ## 5. Wnioski
 
-* Nadkrytycznie poruszające się odkształcenie dna ($\mathrm{Fr} = \FroudeNum$) wytwarza wyraźny, mierzalny ślad na rozfalowanym brzegu, pojawiający się zgodnie z analitycznym czasem propagacji charakterystyki $\tau(y_0 \to L_y) = \DeformTravelTime\ \mathrm{s}$.
-* Zastosowanie fazy rozgrzewki (*spin-up*) gwarantuje, że garb od chwili startu oddziałuje z rozwiniętym polem fal tła, co ujawnia jego nieliniowe oraz refrakcyjne sprzężenie z falami brzegowymi.
-* Błędy obu miar brzegowych maleją monotonicznie wraz z zagęszczaniem siatki (końcowe błędy względne: $e_x = \FinalRelExPct\%$, $e_t = \FinalRelEtPct\%$), potwierdzając poprawność dyskretyzacji i stabilność schematu.
+- Nadkrytycznie poruszające się odkształcenie dna ($\mathrm{Fr} = \FroudeNum$) wytwarza wyraźny, mierzalny ślad na rozfalowanym brzegu, pojawiający się zgodnie z analitycznym czasem propagacji charakterystyki $\tau(y_0 \to L_y) = \DeformTravelTime\ \mathrm{s}$.
+- Zastosowanie fazy rozgrzewki (*spin-up*) gwarantuje, że garb od chwili startu oddziałuje z rozwiniętym polem fal tła, co ujawnia jego nieliniowe oraz refrakcyjne sprzężenie z falami brzegowymi.
+- Błędy obu miar brzegowych maleją monotonicznie wraz z zagęszczaniem siatki (końcowe błędy względne: $e_x = \FinalRelExPct\%$, $e_t = \FinalRelEtPct\%$), potwierdzając poprawność dyskretyzacji i stabilność schematu.

@@ -28,6 +28,7 @@ format:
 {\small Michał Mikołajczak}\\[2pt]
 {\footnotesize Data wykonania obliczeń: \RunDate \quad|\quad Wersja kodu (commit): \texttt{\CommitSha}}
 \end{center}
+~~~
 
 
 ## 1. Cel pracy i model matematyczny
@@ -48,7 +49,7 @@ Parametry odkształcenia wynoszą $A = \DeformAmp\ \mathrm{m}$, $\sigma = \Defor
 
 ## 2. Metoda numeryczna i konfiguracja eksperymentu
 
-Układ zasymulowano używjąc biblioteki `PyMPDATA` (`nonoscillatory=True`, `infinite_gauge=True`) z symetrycznym rozszczepieniem operatorowym wokół adwekcji pędu oraz sprzężeniem *forward-backward* pomiędzy $h$ i $(uh, vh)$. Wzdłuż osi $x$ ($L_x = \DomainLx\ \mathrm{m}$, dobranej tak, by obiekt kończył ruch symetrycznie względem środka osi). Na boczne krawędzie symulacji narzucono warunki periodyczne. Na krawędzi głębokiej ($y=0$) zadano fale tła złożone z wymuszenia sinusoidalnego na całej długości krawędzi zsumowanego z generowanymi losowo zaburzeniami w kształcie rozkładu Gaussa. Dla obliczonego teraz przykładu (`seed` $= \RandomSeedVal$) wylosowano liczbę $\PerturbCount$ zaburzeń o okresach $25\text{--}50\ \mathrm{s}$ ($H/\lambda \le 0{,}04$). 
+Układ zasymulowano używjąc biblioteki `PyMPDATA` (`nonoscillatory=True`, `infinite_gauge=True`) z symetrycznym rozszczepieniem operatorowym wokół adwekcji pędu oraz sprzężeniem *forward-backward* pomiędzy $h$ i $(uh, vh)$. $L_x = \DomainLx\ \mathrm{m}$, dobrano tak, by obiekt kończył ruch symetrycznie względem środka osi. Na boczne krawędzie symulacji narzucono warunki periodyczne. Na krawędzi głębokiej ($y=0$) zadano fale tła złożone z wymuszenia sinusoidalnego na całej długości krawędzi zsumowanego z generowanymi losowo zaburzeniami w kształcie rozkładu Gaussa. Dla obliczonego teraz przykładu (`seed` $= \RandomSeedVal$) wylosowano liczbę $\PerturbCount$ zaburzeń o okresach $25\text{--}50\ \mathrm{s}$ ($H/\lambda \le 0{,}04$). 
 Krawędź $y = L_y$ modeluje nieprzepuszczalne, pionowe nabrzeże. 
 Przed uruchomieniem ruchu obiektu wykonano fazę rozgrzewki (*spin-up*) trwającą $t_{\mathrm{spin}} = \SpinupTime\ \mathrm{s}$ (dłuższą niż czas przejścia fal tła do brzegu $\tau(0\to L_y) = \DeepTravelTime\ \mathrm{s}$), przekazując rozfalowany stan do początków przebiegów z ciągłością $\zeta$ ($\Delta\zeta(0)=0$). Obie symulacje zaczynają z tego stanu. Czas trwania właściwych symulacji to $T = \SimTime\ \mathrm{s}$. Jest on dobrany tak, aby fala wywołana przez ruch obiektu miała czas dojść do brzegu ($\tau(y_0\to L_y) = \DeformTravelTime\ \mathrm{s}$) i chwilę nim zafalować ($\tau(y_0\to L_y) + 60\ \mathrm{s}$). 
 
@@ -59,7 +60,7 @@ Ilościowy wpływ odkształcenia na linii brzegu $y = L_y$ scharakteryzowano dwi
 
 ![Norma $L^1$ różnicy $\Delta\zeta$ na linii brzegu scałkowana po czasie $M_x(x)$ (po lewej) oraz wzdłuż nabrzeża $M_t(t)$ (po prawej) z zaznaczonym analitycznym czasem dojścia liniowej fali z toru odkształcenia $\tau(y_0 \to L_y)$.](figures/shore_l1_integrals.png){width=98%}
 
-Pierwsze skutki dodania obiektu widać na brzegu od chwili $t \approx 70 \mathrm{s}$, ale są one jeszcze relatywnie słabe. Po $t \approx \DeformTravelTime\ \mathrm{s}$ następuje gwałtowny wzrost $M_t(t)$ wywołany wejściem czoła nadkrytycznego klina falowego na płytką wodę, jego spiętrzeniem oraz odbiciem od pionowego nabrzeża. Profil $M_x(x)$ wykazuje wyraźną asymetrię wzdłuż kierunku ruchu garbu — największa energia sygnału koncentruje się w strefie przemiatanej przez skośne ramię klina.
+Pierwsze skutki dodania obiektu widać na brzegu od chwili $t \approx 70\ \mathrm{s}$, ale są one jeszcze relatywnie słabe. Po $t \approx \DeformTravelTime\ \mathrm{s}$ następuje gwałtowny wzrost $M_t(t)$ wywołany wejściem czoła nadkrytycznego klina falowego na płytką wodę, jego spiętrzeniem oraz odbiciem od pionowego nabrzeża. Profil $M_x(x)$ wykazuje wyraźną asymetrię wzdłuż kierunku ruchu garbu — największa energia sygnału koncentruje się w strefie przemiatanej przez skośne ramię klina.
 
 ## 4. Analiza zbieżności numerycznej
 
@@ -74,5 +75,5 @@ Zbieżność zbadano na ciągu zagnieżdżonych siatek ($N \to 2N$, zaczynając 
 ## 5. Wnioski
 
 * Nadkrytycznie poruszające się odkształcenie dna ($\mathrm{Fr} = \FroudeNum$) wytwarza wyraźny, mierzalny ślad na rozfalowanym brzegu, pojawiający się zgodnie z analitycznym czasem propagacji charakterystyki $\tau(y_0 \to L_y) = \DeformTravelTime\ \mathrm{s}$.
-* Zastosowanie fazy rozgrzewki (*spin-up*) gwarantuje, że garb od chwili startu oddziałuje z rozwiniętym polem fal tła, co ujawnia zarówno emisję kilwateru, jak i jego nieliniowe oraz refrakcyjne sprzężenie z falami brzegowymi.
-* Błędy obu miar brzegowych maleją monotonicznie wraz z zagęszczaniem siatki (końcowe błędy względne: $e_x = \FinalRelExPct\%$, $e_t = \FinalRelEtPct\%$; empiryczne rzędy zbieżności: $p_x =$ `\FinalOrderX`{=latex}, $p_t =$ `\FinalOrderT`{=latex}), potwierdzając poprawność dyskretyzacji i stabilność schematu.
+* Zastosowanie fazy rozgrzewki (*spin-up*) gwarantuje, że garb od chwili startu oddziałuje z rozwiniętym polem fal tła, co ujawnia jego nieliniowe oraz refrakcyjne sprzężenie z falami brzegowymi.
+* Błędy obu miar brzegowych maleją monotonicznie wraz z zagęszczaniem siatki (końcowe błędy względne: $e_x = \FinalRelExPct\%$, $e_t = \FinalRelEtPct\%$), potwierdzając poprawność dyskretyzacji i stabilność schematu.

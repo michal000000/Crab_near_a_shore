@@ -32,9 +32,9 @@ PERTURBATION_AMPLITUDE_RANGE = (0.02, 0.05)
 PERTURBATION_PERIOD_RANGE = (25.0, 50.0)
 PERTURBATION_GAUSSIAN_WIDTH = 55.0
 
-INITIAL_GRID_SIZE = 20
-CONVERGENCE_RELATIVE_THRESHOLD = 0.05
-MAX_CONVERGENCE_ITERATIONS = 3
+INITIAL_GRID_SIZE = 16
+CONVERGENCE_RELATIVE_THRESHOLD = 0.1
+MAX_CONVERGENCE_ITERATIONS = 7
 TARGET_WAVE_CFL = 0.45
 CFL_CHECK_FREQUENCY = 10
 SNAPSHOT_TIME_FRACTIONS = (0.35, 0.7, 1.0)
@@ -982,7 +982,8 @@ def main():
         main_result=main_result,
         history=convergence_history,
         perturbation_count=len(boundary_perturbations),
-        convergence_reached=convergence_reached,
+        convergence_reached=convergence_reached, 
+        f"\\newcommand{{\\InitialGrid}}{{{INITIAL_GRID_SIZE}}}",
     )
 
 

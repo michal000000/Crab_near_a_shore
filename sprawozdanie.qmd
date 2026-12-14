@@ -28,41 +28,42 @@ format:
 {\small Michał Mikołajczak}\\[2pt]
 {\footnotesize Data wykonania obliczeń: \RunDate \quad|\quad Wersja kodu (commit): \texttt{\CommitSha}}
 \end{center}
-\vspace{-4pt}\hrule\vspace{6pt}
 
 
 ## 1. Cel pracy i model matematyczny
 
-Celem eksperymentu jest ilościowa ocena śladu na linii brzegu generowanego przez ruchome odkształcenie dna o profilu Gaussa, przemieszczające się równolegle do brzegu pod rozfalowaną powierzchnią morza. Zastosowano dwuwymiarowe nielepkie równania płytkiej wody (Saint-Venanta) w postaci zachowawczej:
+Celem eksperymentu jest ilościowa ocena śladu na linii brzegu generowanego przez ruchome odkształcenie dna o profilu Gaussa, przemieszczające się równolegle do brzegu pod rozfalowaną powierzchnią morza. Zastosowano dwuwymiarowe nielepkie równania płytkiej wody:
 $$
 \frac{\partial h}{\partial t} + \nabla\cdot(h\mathbf{u}) = 0, \qquad
-\frac{\partial (h\mathbf{u})}{\partial t} + \nabla\cdot(h\mathbf{u}\otimes\mathbf{u}) = -gh\,\nabla(h - b),
+\frac{\partial (hu)}{\partial t} + \nabla\cdot(hu\mathbf{u}) = -gh\frac{\partial h}{\partial x}, \qquad
+\frac{\partial (hv)}{\partial t} + \nabla\cdot(hv\mathbf{u}) = -gh\frac{\partial h}{\partial y}
 $$
-gdzie $h(t,x,y) = b(t,x,y) + \zeta(t,x,y)$ oznacza całkowitą grubość słupa cieczy, $\zeta$ wychylenie swobodnej powierzchni, a batymetria $b(t,x,y)$ składa się z liniowego stoku o stałym nachyleniu $\partial_y b_0 = -C = -\BathymetrySlope$ (spadek głębokości od $\DepthDeep\ \mathrm{m}$ na krawędzi głębokiej $y=0$ do $\DepthShallow\ \mathrm{m}$ przy brzegu $y = L_y = \DomainLy\ \mathrm{m}$) oraz przesuwającego się garbu:
+gdzie $h(t,x,y) = b(t,x,y) + \zeta(t,x,y)$ oznacza całkowitą grubość słupa cieczy, $\zeta$ wychylenie swobodnej powierzchni od poziomu referencyjnego, a batymetria $b(t,x,y)$ to odległość dna od poziomu referencyjnego w danym punkcie.
+
+Na gładkiej, rosnącej w stronę brzegu powierzchni dna zasymulowano ruch obiektu
 $$
 b(t,x,y) = b_0(y) - A\exp\!\left(-\frac{(x - x_0 - v_x t)^2 + (y - y_0)^2}{2\sigma^2}\right).
 $$
-Parametry odkształcenia wynoszą $A = \DeformAmp\ \mathrm{m}$, $\sigma = \DeformSigma\ \mathrm{m}$, $x_0 = \DeformXInit\ \mathrm{m}$, $y_0 = \DeformY\ \mathrm{m}$ oraz $v_x = \DeformVel\ \mathrm{m/s}$. Ponieważ liniowa prędkość fazowa na torze ruchu to $c_0(y_0) = \CritVel\ \mathrm{m/s}$, lokalna liczba Froude'a wynosi $\mathrm{Fr} = v_x/c_0(y_0) = \FroudeNum$ (reżim nadkrytyczny, sprzyjający formowaniu klina falowego). Wpływ deformacji wyodrębniono przez odjęcie wyniku symulacji referencyjnej bez garbu ($A=0$): $\Delta\zeta = \zeta_{\mathrm{def}} - \zeta_{\mathrm{ref}}$. Różnica ta obejmuje zarówno bezpośrednią generację kilwateru ($-\partial_{tt}\delta b$), jak i refrakcję oraz nieliniowe sprzężenie fal tła na ruchomym wypłyceniu.
+Parametry odkształcenia wynoszą $A = \DeformAmp\ \mathrm{m}$, $\sigma = \DeformSigma\ \mathrm{m}$, $x_0 = \DeformXInit\ \mathrm{m}$, $y_0 = \DeformY\ \mathrm{m}$ oraz $v_x = \DeformVel\ \mathrm{m/s}$. Ponieważ liniowa prędkość fazowa na torze ruchu to $c_0(y_0) = \CritVel\ \mathrm{m/s}$, lokalna liczba Froude'a wynosi $\mathrm{Fr} = v_x/c_0(y_0) = \FroudeNum$ (reżim nadkrytyczny, sprzyjający formowaniu klina falowego). Wpływ deformacji wyodrębniono poprzez odjęcie wyniku symulacji referencyjnej (bez poruszającego się obiektu) od symulacji z obiektem $\Delta\zeta = \zeta_{\mathrm{def}} - \zeta_{\mathrm{ref}}$.
 
 ## 2. Metoda numeryczna i konfiguracja eksperymentu
 
-Układ scałkowano biblioteką `PyMPDATA` (`nonoscillatory=True`, `infinite_gauge=True`) z symetrycznym rozszczepieniem operatorowym wokół adwekcji pędu oraz sprzężeniem *forward-backward* pomiędzy $h$ i $(uh, vh)$. Wzdłuż osi $x$ ($L_x = \DomainLx\ \mathrm{m}$, dobranej tak, by garb kończył ruch symetrycznie względem środka osi) narzucono warunki periodyczne. Na głębokiej krawędzi $y=0$ zadano falę tła $a_0\sin(2\pi t/T_0)$ ($a_0 = \BgAmp\ \mathrm{m}$, $T_0 = \BgPeriod\ \mathrm{s}$) złożoną z $\PerturbCount$ losowych zaburzeń Gaussa (`seed` $= \RandomSeedVal$) o okresach $25\text{--}50\ \mathrm{s}$ ($H/\lambda \le 0{,}04$). Krawędź $y = L_y$ modeluje nieprzepuszczalne, pionowe nabrzeże. Przed uruchomieniem ruchu garbu wykonano wspólną fazę rozgrzewki (*spin-up*) trwającą $t_{\mathrm{spin}} = \SpinupTime\ \mathrm{s}$ (dłuższą niż czas przejścia fal tła do brzegu $\tau(0\to L_y) = \DeepTravelTime\ \mathrm{s}$), przekazując rozfalowany stan do obu przebiegów z ciągłością $\zeta$ ($\Delta\zeta(0)=0$). Czas pomiaru $T = \SimTime\ \mathrm{s}$ obejmuje czas dotarcia fali z toru garbu na brzeg ($\tau(y_0\to L_y) = \DeformTravelTime\ \mathrm{s}$) powiększony o $60\ \mathrm{s}$ obserwacji klina na nabrzeżu.
+Układ zasymulowano używjąc biblioteki `PyMPDATA` (`nonoscillatory=True`, `infinite_gauge=True`) z symetrycznym rozszczepieniem operatorowym wokół adwekcji pędu oraz sprzężeniem *forward-backward* pomiędzy $h$ i $(uh, vh)$. Wzdłuż osi $x$ ($L_x = \DomainLx\ \mathrm{m}$, dobranej tak, by obiekt kończył ruch symetrycznie względem środka osi). Na boczne krawędzie symulacji narzucono warunki periodyczne. Na krawędzi głębokiej ($y=0$) zadano fale tła złożone z wymuszenia sinusoidalnego na całej długości krawędzi zsumowanego z generowanymi losowo zaburzeniami w kształcie rozkładu Gaussa. Dla obliczonego teraz przykładu (`seed` $= \RandomSeedVal$) wylosowano liczbę $\PerturbCount$ zaburzeń o okresach $25\text{--}50\ \mathrm{s}$ ($H/\lambda \le 0{,}04$). 
+Krawędź $y = L_y$ modeluje nieprzepuszczalne, pionowe nabrzeże. 
+Przed uruchomieniem ruchu obiektu wykonano fazę rozgrzewki (*spin-up*) trwającą $t_{\mathrm{spin}} = \SpinupTime\ \mathrm{s}$ (dłuższą niż czas przejścia fal tła do brzegu $\tau(0\to L_y) = \DeepTravelTime\ \mathrm{s}$), przekazując rozfalowany stan do początków przebiegów z ciągłością $\zeta$ ($\Delta\zeta(0)=0$). Obie symulacje zaczynają z tego stanu. Czas trwania właściwych symulacji to $T = \SimTime\ \mathrm{s}$. Jest on dobrany tak, aby fala wywołana przez ruch obiektu miała czas dojść do brzegu ($\tau(y_0\to L_y) = \DeformTravelTime\ \mathrm{s}$) i chwilę nim zafalować ($\tau(y_0\to L_y) + 60\ \mathrm{s}$). 
 
-![Ewolucja różnicy wysokości powierzchni swobodnej $\Delta\zeta(t,x,y)$ na końcowej siatce $\FinalGrid\times\FinalGrid$ ($\Delta x = \FinalDx\ \mathrm{m}$, $\Delta y = \FinalDy\ \mathrm{m}$, $\Delta t = \FinalDt\ \mathrm{s}$) na tle izolinii ruchomej batymetrii $b(t,x,y)$; krzyżykiem zaznaczono środek garbu.](figures/field_snapshots.png){width=100%}
-
-\newpage
 
 ## 3. Ślad odkształcenia na linii brzegu
 
-Ilościowy wpływ odkształcenia na linii brzegu $y = L_y$ scharakteryzowano dwiema miarami w normie $L^1$: profilem przestrzennym scałkowanym po czasie $M_x(x) = \int_0^T |\Delta\zeta(t,x,L_y)|\,dt$ oraz przebiegiem czasowym scałkowanym wzdłuż nabrzeża $M_t(t) = \int_0^{L_x} |\Delta\zeta(t,x,L_y)|\,dx$. Dla końcowej siatki osiągnięto maksima $\max_x M_x = \MaxShoreTimeInt\ \mathrm{m\cdot s}$ oraz $\max_t M_t = \MaxShoreSpaceInt\ \mathrm{m^2}$, przy łącznej normie czasoprzestrzennej $\iint |\Delta\zeta|\,dx\,dt = \TotalShoreLOneNorm\ \mathrm{m^2\cdot s}$.
+Ilościowy wpływ odkształcenia na linii brzegu $y = L_y$ scharakteryzowano dwiema miarami w normie $L^1$: profilem przestrzennym scałkowanym po czasie $M_x(x) = \int_0^T |\Delta\zeta(t,x,L_y)|\,dt$ oraz przebiegiem czasowym scałkowanym wzdłuż nabrzeża $M_t(t) = \int_0^{L_x} |\Delta\zeta(t,x,L_y)|\,dx$.
 
-![Norma $L^1$ różnicy $\Delta\zeta$ na linii brzegu scałkowana po czasie $M_x(x)$ (po lewej) oraz wzdłuż nabrzeża $M_t(t)$ (po prawej) z zaznaczonym analitycznym czasem dojścia liniowej fali z toru garbu $\tau(y_0 \to L_y)$.](figures/shore_l1_integrals.png){width=98%}
+![Norma $L^1$ różnicy $\Delta\zeta$ na linii brzegu scałkowana po czasie $M_x(x)$ (po lewej) oraz wzdłuż nabrzeża $M_t(t)$ (po prawej) z zaznaczonym analitycznym czasem dojścia liniowej fali z toru odkształcenia $\tau(y_0 \to L_y)$.](figures/shore_l1_integrals.png){width=98%}
 
-Do chwili $t \approx \DeformTravelTime\ \mathrm{s}$ na brzegu panuje cisza sygnałowa, po czym następuje gwałtowny wzrost $M_t(t)$ wywołany wejściem czoła nadkrytycznego klina falowego na płytką wodę, jego spiętrzeniem (prawo Greena) oraz odbiciem od pionowego nabrzeża. Profil $M_x(x)$ wykazuje wyraźną asymetrię wzdłuż kierunku ruchu garbu — największa energia sygnału koncentruje się w strefie przemiatanej przez skośne ramię klina.
+Pierwsze skutki dodania obiektu widać na brzegu od chwili $t \approx 70 \mathrm{s}$, ale są one jeszcze relatywnie słabe. Po $t \approx \DeformTravelTime\ \mathrm{s}$ następuje gwałtowny wzrost $M_t(t)$ wywołany wejściem czoła nadkrytycznego klina falowego na płytką wodę, jego spiętrzeniem oraz odbiciem od pionowego nabrzeża. Profil $M_x(x)$ wykazuje wyraźną asymetrię wzdłuż kierunku ruchu garbu — największa energia sygnału koncentruje się w strefie przemiatanej przez skośne ramię klina.
 
 ## 4. Analiza zbieżności numerycznej
 
-Zbieżność zbadano na ciągu zagnieżdżonych siatek ($N \to 2N$, zaczynając od $20\times 20$) przy jednoczesnym skalowaniu $\Delta t \propto \Delta x$ (stała falowa liczba Couranta). Miary na siatce gęstszej rzutowano na grubszą bez błędów interpolacji (uśrednianie par komórek dla $M_x$, próbkowanie co drugi krok dla $M_t$). Pętla kończy się po spełnieniu $\max(e_x, e_t) \le \ConvThresholdPct\%$ lub po osiągnięciu limitu iteracji. `\ConvStatusSentence`{=latex}
+Zbieżność zbadano na ciągu zagnieżdżonych siatek ($N \to 2N$, zaczynając od $20\times 20$) przy jednoczesnym skalowaniu $\Delta t \propto \Delta x$ dla zachowania stałej liczba Couranta. Pętla kończy się po spełnieniu $\max(e_x, e_t) \le \ConvThresholdPct\%$ lub po osiągnięciu limitu iteracji.
 
 ~~~{=latex}
 \input{generated/convergence_table.tex}
